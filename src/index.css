@@ -1,0 +1,169 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-heading: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Helvetica Neue', 'Segoe UI', Roboto, sans-serif;
+  --font-body: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Helvetica Neue', 'Segoe UI', Roboto, sans-serif;
+  --font-label: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Helvetica Neue', 'Segoe UI', Roboto, sans-serif;
+
+  /* background: neutral charcoal canvas, no green or brown cast */
+  --background-50: 0.178 0.002 264;
+  --background-100: 0.138 0.002 264;
+  --background-200: 0.246 0.003 264;
+  --background-300: 0.314 0.003 264;
+  --background-400: 0.382 0.003 264;
+  --background-500: 0.462 0.003 264;
+  --background-600: 0.562 0.003 264;
+  --background-700: 0.662 0.003 264;
+  --background-800: 0.762 0.002 264;
+  --background-900: 0.872 0.002 264;
+  --background-950: 0.952 0.001 264;
+
+  /* foreground: near-white neutral text scale */
+  --foreground-50: 0.196 0.002 264;
+  --foreground-100: 0.242 0.002 264;
+  --foreground-200: 0.296 0.002 264;
+  --foreground-300: 0.376 0.002 264;
+  --foreground-400: 0.496 0.002 264;
+  --foreground-500: 0.606 0.002 264;
+  --foreground-600: 0.706 0.002 264;
+  --foreground-700: 0.796 0.002 264;
+  --foreground-800: 0.866 0.002 264;
+  --foreground-900: 0.924 0.001 264;
+  --foreground-950: 0.974 0.001 264;
+
+  /* primary: signal red on charcoal dark, neutral tint panels */
+  --primary-50: 0.25 0.018 27;
+  --primary-100: 0.304 0.026 27;
+  --primary-200: 0.388 0.05 27;
+  --primary-300: 0.523 0.14 27;
+  --primary-400: 0.551 0.188 27;
+  --primary-500: 0.585 0.216 27;
+  --primary-600: 0.665 0.188 27;
+  --primary-700: 0.762 0.15 27;
+  --primary-800: 0.842 0.11 27;
+  --primary-900: 0.902 0.072 27;
+  --primary-950: 0.952 0.04 27;
+
+  /* accent: warm gold highlight on charcoal dark */
+  --accent-50: 0.254 0.028 62;
+  --accent-100: 0.314 0.04 62;
+  --accent-200: 0.384 0.056 62;
+  --accent-300: 0.52 0.1 60;
+  --accent-400: 0.6 0.13 58;
+  --accent-500: 0.74 0.16 58;
+  --accent-600: 0.78 0.14 58;
+  --accent-700: 0.82 0.12 58;
+  --accent-800: 0.87 0.095 60;
+  --accent-900: 0.91 0.075 64;
+  --accent-950: 0.95 0.05 66;
+
+  /* secondary: neutral light gray support scale (no green tint) */
+  --secondary-50: 0.246 0.002 264;
+  --secondary-100: 0.312 0.002 264;
+  --secondary-200: 0.392 0.002 264;
+  --secondary-300: 0.626 0.002 264;
+  --secondary-400: 0.706 0.002 264;
+  --secondary-500: 0.772 0.002 264;
+  --secondary-600: 0.828 0.002 264;
+  --secondary-700: 0.876 0.002 264;
+  --secondary-800: 0.916 0.002 264;
+  --secondary-900: 0.948 0.001 264;
+  --secondary-950: 0.978 0.001 264;
+
+  color-scheme: dark;
+}
+
+.dark {
+  --background-50: 0.194 0.002 264;
+  --background-100: 0.238 0.002 264;
+  --background-200: 0.282 0.002 264;
+  --background-300: 0.332 0.002 264;
+  --background-400: 0.402 0.002 264;
+  --background-500: 0.502 0.002 264;
+  --background-600: 0.602 0.002 264;
+  --background-700: 0.702 0.002 264;
+  --background-800: 0.802 0.002 264;
+  --background-900: 0.892 0.002 264;
+  --background-950: 0.962 0.001 264;
+
+  --foreground-50: 0.208 0.002 264;
+  --foreground-100: 0.248 0.002 264;
+  --foreground-200: 0.302 0.002 264;
+  --foreground-300: 0.39 0.002 264;
+  --foreground-400: 0.512 0.002 264;
+  --foreground-500: 0.622 0.002 264;
+  --foreground-600: 0.712 0.002 264;
+  --foreground-700: 0.792 0.002 264;
+  --foreground-800: 0.862 0.002 264;
+  --foreground-900: 0.922 0.001 264;
+  --foreground-950: 0.972 0.001 264;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  background-color: oklch(var(--background-50));
+  color: oklch(var(--foreground-950));
+  font-family: var(--font-body);
+  /* 한국어는 단어 단위로 줄바꿈하고, 긴 영문/URL만 필요 시 끊습니다. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+li,
+span,
+dd,
+dt,
+figcaption,
+blockquote {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+button,
+a,
+[role='button'] {
+  cursor: pointer;
+}
+
+::selection {
+  background-color: oklch(var(--primary-200));
+  color: oklch(var(--primary-950));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.form-honeypot-field {
+  position: absolute !important;
+  left: -9999px !important;
+  top: auto !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+}
