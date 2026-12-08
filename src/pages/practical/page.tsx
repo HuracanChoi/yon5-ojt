@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import SiteHeader from '@/components/feature/SiteHeader';
-import Button, { buttonStyles } from '@/components/base/Button';
+import Button from '@/components/base/Button';
 import { useCatalog } from '@/lib/catalog';
 import {
   PRACTICAL_ADVANCED_COUNT,
@@ -10,10 +10,9 @@ import {
   PRACTICAL_TOTAL,
   buildPracticalSet,
   countRegisteredQuestions,
-  getPracticalAttempts,
   savePracticalSet,
 } from '@/lib/practical';
-import { formatCompletedAt, getSession } from '@/lib/quizStore';
+import { getSession } from '@/lib/quizStore';
 import usePracticalRecords from '@/hooks/usePracticalRecords';
 import PracticalHistory from '@/pages/practical/components/PracticalHistory';
 
@@ -47,8 +46,6 @@ export default function PracticalTestPage() {
   const { records, loading: recordsLoading, error: recordsError, reload: reloadRecords } =
     usePracticalRecords(session?.code ?? '', 12);
   const questionCount = useMemo(() => countRegisteredQuestions(subjects), [subjects]);
-  const attempts = useMemo(() => getPracticalAttempts(), []);
-  const latest = attempts[0];
   const ready = questionCount >= PRACTICAL_TOTAL;
 
   const startTest = () => {
@@ -273,27 +270,6 @@ export default function PracticalTestPage() {
           onRetry={reloadRecords}
         />
 
-        {latest && records.length === 0 ? (
-          <section className="mt-5 md:mt-6 bg-background-50 border border-background-200 rounded-lg p-4 md:p-5 flex flex-col sm:flex-row sm:items-center gap-3 md:gap-4">
-            <span className="w-9 h-9 md:w-11 md:h-11 rounded-md bg-primary-50 border border-primary-100 text-primary-600 flex items-center justify-center shrink-0">
-              <i className="ri-history-line text-[20px] md:text-[27px]"></i>
-            </span>
-            <div className="flex-1 min-w-0">
-              <p className="text-[12.5px] md:text-[16.5px] font-label font-bold text-primary-600">최근 응시 결과</p>
-              <p className="mt-0.5 text-[13.5px] md:text-[19.5px] text-foreground-800 break-keep">
-                {formatCompletedAt(latest.completedAt)} ·{' '}
-                <strong className="text-foreground-950">
-                  {latest.score} / {latest.total} 정답
-                </strong>{' '}
-                ({Math.round((latest.score / latest.total) * 100)}점)
-              </p>
-            </div>
-            <Link to="/practical/result" className={buttonStyles('outline', 'md')}>
-              <i className="ri-file-chart-line text-[18px] md:text-[24px]"></i>
-              결과 보기
-            </Link>
-          </section>
-        ) : null}
       </main>
     </div>
   );

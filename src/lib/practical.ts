@@ -45,7 +45,6 @@ export type PracticalAttempt = {
 };
 
 const SET_KEY = 'ojt-practical-set-v1';
-const ATTEMPT_KEY = 'ojt-practical-attempts-v1';
 
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
@@ -136,37 +135,6 @@ export function loadPracticalSet(): PracticalSet | null {
 export function clearPracticalSet(): void {
   try {
     sessionStorage.removeItem(SET_KEY);
-  } catch {
-    // noop
-  }
-}
-
-export function getPracticalAttempts(): PracticalAttempt[] {
-  try {
-    const raw = localStorage.getItem(ATTEMPT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as PracticalAttempt[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed;
-  } catch {
-    return [];
-  }
-}
-
-export function savePracticalAttempt(attempt: PracticalAttempt): PracticalAttempt[] {
-  const others = getPracticalAttempts().filter((item) => item.id !== attempt.id);
-  const next = [attempt, ...others].slice(0, 20);
-  try {
-    localStorage.setItem(ATTEMPT_KEY, JSON.stringify(next));
-  } catch {
-    // noop
-  }
-  return next;
-}
-
-export function setPracticalAttempts(list: PracticalAttempt[]): void {
-  try {
-    localStorage.setItem(ATTEMPT_KEY, JSON.stringify(list));
   } catch {
     // noop
   }

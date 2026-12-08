@@ -13,8 +13,8 @@ import {
   courseWeakRank,
   buildCourseStats,
 } from '@/lib/courseStats';
-import { formatCompletedAt } from '@/lib/quizStore';
-import { useSyncedAttempts } from '@/lib/scoreSync';
+import { formatCompletedAt, getSession } from '@/lib/quizStore';
+import useServerAttempts from '@/hooks/useServerAttempts';
 
 const optionLabels = ['①', '②', '③', '④'];
 
@@ -24,14 +24,21 @@ export default function ResultPage() {
   const { courses } = useCourses();
   const subject = subjects.find((item) => item.id === subjectId);
   // 제출 이후 정답이 수정되었더라도 현재 정답 기준으로 다시 채점해 보여 준다.
-  const allAttempts = useSyncedAttempts(subjects);
+  // 응시 기록은 로그인한 쿠코드의 서버 기록만 사용한다. (기기 저장 기록과 섞지 않음)
+  const session = getSession();
+  const {
+    attempts: allAttempts,
+    loading: attemptsLoading,
+    error: attemptsError,
+    reload: reloadAttempts,
+  } = useServerAttempts(session?.code ?? '', subjects);
   const attempt = allAttempts.find((item) => item.subjectId === subjectId) ?? null;
   const courseStats = useMemo(
     () => buildCourseStats(subjects, allAttempts, courses),
     [subjects, allAttempts, courses],
   );
 
-  if (loading) {
+  if (loading || attemptsLoading) {
     return (
       <div className="min-h-screen bg-background-100 flex flex-col">
         <SiteHeader />
@@ -41,6 +48,37 @@ export default function ResultPage() {
             <p className="text-[16px] md:text-[21px]">결과를 불러오는 중입니다…</p>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (attemptsError) {
+    return (
+      <div className="min-h-screen bg-background-100 flex flex-col">
+        <SiteHeader />
+        <main className="flex-1 flex items-center justify-center px-4 py-16">
+          <div className="bg-background-50 border border-background-200 rounded-lg p-8 text-center max-w-md">
+            <i className="ri-error-warning-line text-[45px] text-primary-500"></i>
+            <h1 className="mt-3 font-heading text-[20px] md:text-[27px] font-black text-foreground-950">
+              응시 기록을 불러오지 못했어요
+            </h1>
+            <p className="mt-1.5 text-[15px] md:text-[19.5px] text-foreground-600 leading-relaxed">
+              {attemptsError}
+            </p>
+            <div className="mt-5 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={reloadAttempts}
+                className="inline-flex items-center gap-1 h-9 px-3 rounded-md border border-background-300 text-[15px] md:text-[19.5px] font-label font-bold text-foreground-700 hover:border-primary-400 hover:text-primary-600 transition-colors cursor-pointer"
+              >
+                <i className="ri-refresh-line"></i> 다시 시도
+              </button>
+              <Link to="/" className={buttonStyles('primary', 'md')}>
+                홈으로
+              </Link>
+            </div>
+          </div>
+        </main>
       </div>
     );
   }

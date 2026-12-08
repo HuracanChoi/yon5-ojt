@@ -99,3 +99,66 @@ export async function fetchServerAttempts(code: string): Promise<ServerAttempt[]
     createdAt: row.created_at,
   }));
 }
+
+type AttemptRow = {
+  id: string;
+  subject_id: string;
+  score: number | null;
+  total: number | null;
+  answers: unknown;
+  created_at: string;
+};
+
+function toAnswerRecords(value: unknown): SavedAnswer[] {
+  if (!Array.isArray(value)) return [];
+  const list: SavedAnswer[] = [];
+  value.forEach((entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    const record = entry as {
+      questionId?: unknown;
+      selectedIndex?: unknown;
+      isCorrect?: unknown;
+    };
+    if (typeof record.questionId !== 'string') return;
+    list.push({
+      questionId: record.questionId,
+      selectedIndex: typeof record.selectedIndex === 'number' ? record.selectedIndex : -1,
+      isCorrect: Boolean(record.isCorrect),
+    });
+  });
+  return list;
+}
+
+/**
+ * 한 쿠코드의 세부 업무 응시 기록을 서버에서 가져온다.
+ * 같은 세부 업무는 가장 최근 응시 1건만 남겨, "다시 풀면 최근 점수로 갱신" 규칙을 유지한다.
+ */
+export async function fetchAttemptsByCode(code: string): Promise<Attempt[]> {
+  if (!isBackendReady) return [];
+  const trimmed = code.trim();
+  if (!trimmed) return [];
+
+  const { data, error } = await supabase
+    .from('quiz_attempts')
+    .select('id, subject_id, score, total, answers, created_at')
+    .eq('code', trimmed)
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  if (error) throw error;
+
+  const latest = new Map<string, Attempt>();
+  (data ?? []).forEach((entry) => {
+    const row = entry as AttemptRow;
+    if (!row.subject_id || latest.has(row.subject_id)) return;
+    latest.set(row.subject_id, {
+      subjectId: row.subject_id,
+      score: Number(row.score ?? 0),
+      total: Number(row.total ?? 0),
+      answers: toAnswerRecords(row.answers),
+      completedAt: row.created_at,
+    });
+  });
+
+  return Array.from(latest.values());
+}

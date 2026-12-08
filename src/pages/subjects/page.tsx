@@ -4,7 +4,8 @@ import SiteHeader from '@/components/feature/SiteHeader';
 import SubjectCard from '@/pages/home/components/SubjectCard';
 import { buttonStyles } from '@/components/base/Button';
 import { buildSubjectGroups, subjectsOfLevel, useCatalog } from '@/lib/catalog';
-import { getAttempts } from '@/lib/quizStore';
+import useServerAttempts from '@/hooks/useServerAttempts';
+import { getSession } from '@/lib/quizStore';
 import { levelLabel, useCourses, type CourseLevel } from '@/lib/courses';
 
 function safeDecode(value: string): string {
@@ -21,7 +22,20 @@ export default function SubjectGroupPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { subjects, loading, error, reload } = useCatalog();
   const { courses } = useCourses();
-  const attempts = useMemo(() => getAttempts(), []);
+  const session = getSession();
+  // 응시 기록은 로그인한 쿠코드의 서버 기록만 사용한다. (기기 저장 기록과 섞지 않음)
+  const {
+    attempts,
+    loading: attemptsLoading,
+    error: attemptsError,
+    reload: reloadAttempts,
+  } = useServerAttempts(session?.code ?? '', subjects);
+  const busy = loading || attemptsLoading;
+  const loadError = error || attemptsError;
+  const retryAll = () => {
+    reload();
+    reloadAttempts();
+  };
 
   const group = useMemo(
     () => buildSubjectGroups(subjects, courses).find((item) => item.name === groupName) ?? null,
@@ -58,19 +72,19 @@ export default function SubjectGroupPage() {
           <span className="text-foreground-700 font-label font-bold">{groupName || '과정'}</span>
         </div>
 
-        {loading ? (
+        {busy ? (
           <div className="mt-4 bg-background-50 border border-background-200 rounded-lg py-16 flex flex-col items-center gap-3 text-foreground-500">
             <i className="ri-loader-4-line text-[28px] md:text-[36px] animate-spin"></i>
             <p className="text-[15px] md:text-[21px]">세부 업무를 불러오는 중입니다…</p>
           </div>
         ) : null}
 
-        {!loading && error ? (
+        {!busy && loadError ? (
           <div className="mt-4 bg-primary-50 border border-primary-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
-            <p className="flex-1 text-[13.5px] md:text-[18.5px] text-primary-700">{error}</p>
+            <p className="flex-1 text-[13.5px] md:text-[18.5px] text-primary-700">{loadError}</p>
             <button
               type="button"
-              onClick={reload}
+              onClick={retryAll}
               className="self-start sm:self-auto inline-flex items-center gap-1 h-9 md:h-10 px-3 md:px-3.5 rounded-md border border-primary-300 bg-background-50 text-[13px] md:text-[18px] font-label font-bold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap cursor-pointer"
             >
               <i className="ri-refresh-line"></i> 다시 시도
@@ -78,7 +92,7 @@ export default function SubjectGroupPage() {
           </div>
         ) : null}
 
-        {!loading && !group ? (
+        {!busy && !group ? (
           <div className="mt-4 bg-background-50 border border-background-200 rounded-lg py-16 px-4 text-center">
             <i className="ri-folder-unknow-line text-[28px] md:text-[36px] text-foreground-400"></i>
             <p className="mt-2 text-[15px] md:text-[21px] font-bold text-foreground-800">과정을 찾을 수 없어요</p>

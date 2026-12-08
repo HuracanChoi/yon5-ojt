@@ -6,8 +6,8 @@ import ProgressPanel from '@/pages/home/components/ProgressPanel';
 import CourseScorePanel from '@/pages/home/components/CourseScorePanel';
 import PracticalSummaryCard from '@/pages/home/components/PracticalSummaryCard';
 import usePracticalRecords from '@/hooks/usePracticalRecords';
+import useServerAttempts from '@/hooks/useServerAttempts';
 import { getSession } from '@/lib/quizStore';
-import { useSyncedAttempts } from '@/lib/scoreSync';
 import { buildSubjectGroups, useCatalog } from '@/lib/catalog';
 import { useCourses } from '@/lib/courses';
 import { buildCourseStats } from '@/lib/courseStats';
@@ -15,9 +15,13 @@ import { buildCourseStats } from '@/lib/courseStats';
 export default function Home() {
   const { subjects, loading, error, reload } = useCatalog();
   const { courses } = useCourses();
-  // 정답이 수정된 문제가 있으면 이 기기의 기록도 현재 정답으로 다시 채점한다.
-  const attempts = useSyncedAttempts(subjects);
   const session = getSession();
+  // 응시 기록은 로그인한 쿠코드의 서버 기록만 사용한다. (기기 저장 기록과 섞지 않음)
+  const {
+    attempts,
+    error: attemptsError,
+    reload: reloadAttempts,
+  } = useServerAttempts(session?.code ?? '', subjects);
   const { records: practicalRecords, loading: practicalLoading, error: practicalError, reload: reloadPractical } =
     usePracticalRecords(session?.code ?? '', 20);
 
@@ -49,12 +53,15 @@ export default function Home() {
 
       <main className="flex-1 w-full max-w-[1520px] mx-auto px-4 md:px-6 lg:px-10 py-4 md:py-7 pb-16 md:pb-20">
         <div>
-          {error ? (
+          {error || attemptsError ? (
             <div className="mb-3 bg-primary-50 border border-primary-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
-              <p className="flex-1 text-[18.5px] text-primary-700">{error}</p>
+              <p className="flex-1 text-[18.5px] text-primary-700">{error || attemptsError}</p>
               <button
                 type="button"
-                onClick={reload}
+                onClick={() => {
+                  reload();
+                  reloadAttempts();
+                }}
                 className="self-start sm:self-auto inline-flex items-center gap-1 h-10 px-3.5 rounded-md border border-primary-300 bg-background-50 text-[18px] font-label font-bold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <i className="ri-refresh-line"></i> 다시 시도

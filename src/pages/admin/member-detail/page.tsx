@@ -6,6 +6,7 @@ import Button, { buttonStyles } from '@/components/base/Button';
 import { getSession } from '@/lib/quizStore';
 import { fetchMemberStats, type MemberStats } from '@/lib/adminApi';
 import WrongAnswerList from '@/pages/admin/member-detail/components/WrongAnswerList';
+import PracticalHistory from '@/pages/admin/member-detail/components/PracticalHistory';
 
 function formatDateTime(value: string): string {
   if (!value) return '-';
@@ -513,77 +514,12 @@ export default function AdminMemberDetailPage() {
                 ) : null}
               </section>
 
-              <section className="mt-3 bg-background-50 border border-background-200 rounded-lg p-4 md:p-5">
-                <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="font-heading text-[21.5px] font-black text-foreground-950">
-                      실전 테스트 기록
-                    </h2>
-                    <p className="mt-0.5 text-[16.5px] text-foreground-500 break-keep">
-                      무작위 25문항으로 치른 실전 테스트 결과입니다. 합격 기준은 60점입니다.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-2 py-1 rounded bg-background-100 border border-background-200 text-[15.5px] font-label font-bold text-foreground-600 whitespace-nowrap">
-                      응시 {stats.practicalSummary.attemptCount}회
-                    </span>
-                    <span className="px-2 py-1 rounded bg-secondary-100 border border-secondary-200 text-[15.5px] font-label font-bold text-secondary-900 whitespace-nowrap">
-                      합격 {stats.practicalSummary.passedCount}회
-                    </span>
-                    <span className="px-2 py-1 rounded bg-accent-100 border border-accent-200 text-[15.5px] font-label font-bold text-accent-900 whitespace-nowrap">
-                      최고 {stats.practicalSummary.bestScore}점
-                    </span>
-                  </div>
-                </div>
-
-                {stats.practical.length === 0 ? (
-                  <div className="mt-3 rounded-md border border-dashed border-background-300 px-4 py-7 text-center">
-                    <i className="ri-timer-flash-line text-[28px] text-foreground-400"></i>
-                    <p className="mt-1.5 text-[17.5px] font-bold text-foreground-800">
-                      아직 실전 테스트 응시 기록이 없어요
-                    </p>
-                    <p className="mt-0.5 text-[16px] text-foreground-500">
-                      응시자가 실전 테스트를 제출하면 이곳에 기록이 남습니다.
-                    </p>
-                  </div>
-                ) : (
-                  <ul className="mt-3 divide-y divide-background-200">
-                    {stats.practical.map((record) => {
-                      const percent = record.total
-                        ? Math.round((record.score / record.total) * 100)
-                        : 0;
-                      const passed = percent >= 60;
-                      return (
-                        <li
-                          key={record.id}
-                          className="py-2.5 flex items-center gap-2.5 flex-wrap"
-                        >
-                          <span className="text-[16.5px] text-foreground-500 whitespace-nowrap">
-                            {formatDateTime(record.createdAt)}
-                          </span>
-                          <span
-                            className={[
-                              'px-1.5 py-0.5 rounded text-[15px] font-label font-bold border whitespace-nowrap',
-                              passed
-                                ? 'bg-secondary-100 border-secondary-200 text-secondary-900'
-                                : 'bg-accent-100 border-accent-200 text-accent-900',
-                            ].join(' ')}
-                          >
-                            {passed ? '합격' : '재응시 권장'}
-                          </span>
-                          <span className="flex-1 min-w-0 text-[16px] text-foreground-500 truncate">
-                            기본 {record.basicScore}/{record.basicTotal} · 심화{' '}
-                            {record.advancedScore}/{record.advancedTotal}
-                          </span>
-                          <span className="text-[17.5px] font-label font-bold text-foreground-900 whitespace-nowrap">
-                            {record.score}/{record.total} · {percent}점
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
+              <PracticalHistory
+                code={code}
+                memberCode={stats.member.code}
+                records={stats.practical}
+                summary={stats.practicalSummary}
+              />
 
               <section className="mt-3">
                 <h2 className="font-heading text-[21.5px] font-black text-foreground-950">

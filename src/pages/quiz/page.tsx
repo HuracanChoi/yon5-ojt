@@ -6,7 +6,7 @@ import QuestionImage from '@/components/feature/QuestionImage';
 import QuestionText from '@/components/feature/QuestionText';
 import SubmitModal from '@/pages/quiz/components/SubmitModal';
 import ReportDialog from '@/pages/quiz/components/ReportDialog';
-import { getSession, saveAttempt, type AnswerRecord } from '@/lib/quizStore';
+import { getSession, type AnswerRecord } from '@/lib/quizStore';
 import { isBackendReady } from '@/lib/supabase';
 import { saveAttemptToServer } from '@/lib/attemptsApi';
 import { useCatalog } from '@/lib/catalog';
@@ -135,9 +135,7 @@ export default function QuizPage() {
       completedAt: new Date().toISOString(),
     };
 
-    // 서버가 연결되지 않은 환경에서도 결과를 볼 수 있도록 먼저 이 기기에 저장한다.
-    saveAttempt(attempt);
-
+    // 응시 기록은 서버에만 남긴다. 오답노트·결과 화면도 서버 기록만 읽는다.
     const session = getSession();
     if (isBackendReady && session) {
       setSubmitting(true);

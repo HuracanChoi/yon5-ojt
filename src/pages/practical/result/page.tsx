@@ -1,17 +1,80 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import SiteHeader from '@/components/feature/SiteHeader';
 import { buttonStyles } from '@/components/base/Button';
 import PracticalReview from '@/pages/practical/components/PracticalReview';
 import { PRACTICAL_PASS_SCORE } from '@/lib/practical';
-import { formatCompletedAt } from '@/lib/quizStore';
+import { formatCompletedAt, getSession } from '@/lib/quizStore';
 import { useCatalog } from '@/lib/catalog';
-import { useSyncedPracticalAttempts } from '@/lib/scoreSync';
+import useServerPracticalResult from '@/hooks/useServerPracticalResult';
 
 export default function PracticalResultPage() {
-  const { subjects } = useCatalog();
+  const [searchParams] = useSearchParams();
+  const attemptId = searchParams.get('attempt')?.trim() || undefined;
+  const {
+    subjects,
+    loading: catalogLoading,
+    error: catalogError,
+    reload: reloadCatalog,
+  } = useCatalog();
+  const session = getSession();
+  // 기기에 남은 기록은 쓰지 않고, 로그인한 쿠코드의 서버 응시 기록만 가져온다.
   // 제출 이후 정답이 수정되었더라도 현재 정답 기준으로 다시 채점해 보여 준다.
-  const attempts = useSyncedPracticalAttempts(subjects);
-  const attempt = attempts[0] ?? null;
+  const { attempt, loading, error, reload } = useServerPracticalResult(
+    session?.code ?? '',
+    subjects,
+    attemptId,
+  );
+
+  const busy = loading || catalogLoading;
+  const loadError = error || catalogError;
+  const retry = () => {
+    if (catalogError) reloadCatalog();
+    reload();
+  };
+
+  if (busy) {
+    return (
+      <div className="min-h-screen bg-background-100 flex flex-col">
+        <SiteHeader />
+        <main className="flex-1 flex items-center justify-center px-4 py-16">
+          <div className="bg-background-50 border border-background-200 rounded-lg p-8 text-center max-w-md">
+            <i className="ri-loader-4-line animate-spin text-[36px] text-primary-500"></i>
+            <p className="mt-3 text-[15px] md:text-[19.5px] text-foreground-600 leading-relaxed">
+              내 실전 테스트 결과를 불러오는 중입니다…
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-background-100 flex flex-col">
+        <SiteHeader />
+        <main className="flex-1 flex items-center justify-center px-4 py-16">
+          <div className="bg-background-50 border border-background-200 rounded-lg p-8 text-center max-w-md">
+            <i className="ri-error-warning-line text-[45px] text-primary-500"></i>
+            <h1 className="mt-3 font-heading text-[20px] md:text-[27px] font-black text-foreground-950">
+              결과를 불러오지 못했어요
+            </h1>
+            <p className="mt-1.5 text-[15px] md:text-[19.5px] text-foreground-600 leading-relaxed break-keep">
+              {loadError}
+            </p>
+            <div className="mt-5 flex items-center justify-center gap-2">
+              <button type="button" onClick={retry} className={buttonStyles('primary', 'md')}>
+                <i className="ri-refresh-line text-[18px] md:text-[24px]"></i>
+                다시 시도
+              </button>
+              <Link to="/practical" className={buttonStyles('outline', 'md')}>
+                실전 테스트로
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   if (!attempt) {
     return (
@@ -24,7 +87,8 @@ export default function PracticalResultPage() {
               아직 결과가 없어요
             </h1>
             <p className="mt-1.5 text-[15px] md:text-[19.5px] text-foreground-600 leading-relaxed">
-              실전 테스트를 먼저 응시하면 점수와 문항별 해설을 확인할 수 있어요.
+              이 쿠코드로 제출한 실전 테스트 기록이 없어요. 먼저 응시하면 점수와 문항별 해설을
+              확인할 수 있어요.
             </p>
             <div className="mt-5 flex items-center justify-center gap-2">
               <Link to="/" className={buttonStyles('outline', 'md')}>

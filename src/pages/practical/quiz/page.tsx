@@ -9,7 +9,6 @@ import ReportDialog from '@/pages/quiz/components/ReportDialog';
 import {
   clearPracticalSet,
   loadPracticalSet,
-  savePracticalAttempt,
   toPracticalAttempt,
 } from '@/lib/practical';
 import { levelLabel } from '@/lib/courses';
@@ -26,6 +25,7 @@ export default function PracticalQuizPage() {
   const [showModal, setShowModal] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const questions = set?.questions ?? [];
 
@@ -67,12 +67,14 @@ export default function PracticalQuizPage() {
   const handleSubmit = async () => {
     if (submitting) return;
     setSubmitting(true);
+    setSubmitError('');
     const attempt = toPracticalAttempt(set, answers);
-    savePracticalAttempt(attempt);
     try {
       await savePracticalAttemptToServer(getSession(), attempt);
     } catch {
-      // 서버에 남기지 못해도 결과 화면과 기기 기록은 그대로 보여 준다.
+      setSubmitting(false);
+      setSubmitError('응시 결과를 서버에 저장하지 못했어요. 잠시 후 다시 제출해 주세요.');
+      return;
     }
     clearPracticalSet();
     navigate('/practical/result', { replace: true });
@@ -99,6 +101,20 @@ export default function PracticalQuizPage() {
           <i className="ri-arrow-right-s-line"></i>
           <span className="text-foreground-700 font-label font-bold">응시 중</span>
         </div>
+
+        {submitError ? (
+          <div className="mt-3 bg-primary-50 border border-primary-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
+            <p className="flex-1 text-[13.5px] md:text-[18.5px] text-primary-700 break-keep">{submitError}</p>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={submitting}
+              className="self-start sm:self-auto inline-flex items-center gap-1 h-8 px-3 rounded-md border border-primary-300 bg-background-50 text-[13px] md:text-[18px] font-label font-bold text-primary-700 hover:bg-primary-100 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <i className="ri-refresh-line"></i> 다시 제출
+            </button>
+          </div>
+        ) : null}
 
         <div className="mt-2 flex items-end justify-between gap-3">
           <div>

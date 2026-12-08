@@ -166,7 +166,7 @@ export default function LoginPage() {
         </div>
 
         <p className="mt-5 md:mt-6 text-[12.5px] md:text-[16.5px] text-foreground-500 text-center px-2">
-          © 2026 YON5 OB · 신규 관리자 OJT 체크리스트 TEST
+          © 2027 YON5 OB · 신규 관리자 OJT 체크리스트 TEST
         </p>
       </div>
     </div>

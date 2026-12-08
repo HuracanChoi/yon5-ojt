@@ -769,20 +769,28 @@ Deno.serve(async (req) => {
           'id, score, total, basic_score, basic_total, advanced_score, advanced_total, passed, created_at',
         )
         .eq('code', trainee.code ?? '')
-        .order('created_at', { ascending: false })
-        .limit(20);
+        .order('created_at', { ascending: false });
       if (practicalError) return json({ error: practicalError.message }, 400);
 
       const practicalRows = (practicalData ?? []) as PracticalRow[];
       const practicalRates = practicalRows.map((row) =>
         percent(intOr(row.score, 0), intOr(row.total, 0)),
       );
+      // 기록 전체를 최신순으로 읽어 두었으므로, 맨 뒤가 가장 처음 응시한 결과다.
+      const firstPractical = practicalRows[practicalRows.length - 1] ?? null;
+      const firstRate = firstPractical
+        ? percent(intOr(firstPractical.score, 0), intOr(firstPractical.total, 0))
+        : null;
+      const lastRate = practicalRates.length > 0 ? practicalRates[0] : null;
       const practicalSummary = {
         attemptCount: practicalRows.length,
         passedCount: practicalRows.filter((row) => Boolean(row.passed)).length,
         bestScore: practicalRates.length > 0 ? Math.max(...practicalRates) : 0,
-        lastScore: practicalRates.length > 0 ? practicalRates[0] : null,
+        lastScore: lastRate,
         lastAt: practicalRows[0]?.created_at ?? '',
+        firstScore: firstRate,
+        firstAt: firstPractical?.created_at ?? '',
+        growth: firstRate !== null && lastRate !== null ? lastRate - firstRate : 0,
       };
 
       const questionSubject = new Map<string, string>();
@@ -977,7 +985,7 @@ Deno.serve(async (req) => {
           })),
         wrongAnswers,
         practicalSummary,
-        practical: practicalRows.map((row) => ({
+        practical: practicalRows.slice(0, 30).map((row) => ({
           id: row.id,
           score: intOr(row.score, 0),
           total: intOr(row.total, 0),
@@ -987,6 +995,183 @@ Deno.serve(async (req) => {
           advancedTotal: intOr(row.advanced_total, 0),
           passed: Boolean(row.passed),
           createdAt: row.created_at,
+        })),
+      });
+    }
+
+    // 실전 테스트 기록 한 건을 펼쳐 오답 문항과 해설을 확인할 때 쓴다.
+    if (action === 'practical-attempt') {
+      const attemptId = text(body.id, 60);
+      const memberCode = text(body.memberCode, 40);
+      if (!attemptId) return json({ error: '확인할 실전 테스트 기록을 찾을 수 없어요.' }, 400);
+
+      const { data: attemptData, error: attemptError } = await db
+        .from('practical_attempts')
+        .select(
+          'id, code, nickname, score, total, basic_score, basic_total, advanced_score, advanced_total, passed, answers, created_at',
+        )
+        .eq('id', attemptId)
+        .maybeSingle();
+      if (attemptError) return json({ error: attemptError.message }, 400);
+
+      const attempt = (attemptData ?? null) as
+        | {
+            id: string;
+            code: string | null;
+            nickname: string | null;
+            score: number | null;
+            total: number | null;
+            basic_score: number | null;
+            basic_total: number | null;
+            advanced_score: number | null;
+            advanced_total: number | null;
+            passed: boolean | null;
+            answers: StoredPracticalAnswer[] | null;
+            created_at: string;
+          }
+        | null;
+
+      if (!attempt) return json({ error: '해당 실전 테스트 기록을 찾을 수 없어요.' }, 404);
+      if (
+        memberCode &&
+        (attempt.code ?? '').trim().toLowerCase() !== memberCode.trim().toLowerCase()
+      ) {
+        return json({ error: '다른 회원의 기록은 열람할 수 없어요.' }, 403);
+      }
+
+      const stored = Array.isArray(attempt.answers) ? attempt.answers : [];
+      // 저장된 키는 "세부업무ID::문제ID" 형태다. 문제 ID는 두 번째 구간부터 끝까지다.
+      const entries = stored.map((answer) => {
+        const key = text(answer?.key, 400);
+        const split = key.indexOf('::');
+        return {
+          subjectId: split >= 0 ? key.slice(0, split) : '',
+          questionId: split >= 0 ? key.slice(split + 2) : key,
+          selectedIndex: intOr(answer?.selectedIndex, -1),
+          storedCorrect: answer?.isCorrect === true,
+        };
+      });
+
+      const questionIds = Array.from(
+        new Set(entries.map((entry) => entry.questionId).filter((value) => Boolean(value))),
+      );
+      type PracticalQuestionRow = {
+        id: string;
+        subject_id: string;
+        question: string | null;
+        choices: unknown;
+        answer_index: number | null;
+        explanation: string | null;
+        image_path: string | null;
+      };
+      const questionById = new Map<string, PracticalQuestionRow>();
+      if (questionIds.length > 0) {
+        const { data: questionData } = await db
+          .from('questions')
+          .select('id, subject_id, question, choices, answer_index, explanation, image_path')
+          .in('id', questionIds);
+        ((questionData ?? []) as PracticalQuestionRow[]).forEach((row) => {
+          questionById.set(row.id, row);
+        });
+      }
+
+      const subjectIds = Array.from(
+        new Set([
+          ...entries.map((entry) => entry.subjectId),
+          ...Array.from(questionById.values()).map((row) => row.subject_id),
+        ]),
+      ).filter((value) => Boolean(value));
+
+      const subjectTitleById = new Map<string, string>();
+      if (subjectIds.length > 0) {
+        const { data: subjectData } = await db
+          .from('subjects')
+          .select('id, title, short_title')
+          .in('id', subjectIds);
+        ((subjectData ?? []) as Array<{
+          id: string;
+          title: string | null;
+          short_title: string | null;
+        }>).forEach((row) => {
+          subjectTitleById.set(row.id, row.short_title ?? row.title ?? row.id);
+        });
+      }
+
+      const wrongItems = entries
+        .map((entry) => {
+          const row = questionById.get(entry.questionId);
+          if (!row) return null;
+          const answerIndex = intOr(row.answer_index, -1);
+          // 저장된 판정 대신 현재 정답표로 다시 판정해, 정답이 수정된 문제도 바로 반영한다.
+          const isCorrect =
+            answerIndex >= 0 ? entry.selectedIndex === answerIndex : entry.storedCorrect;
+          if (isCorrect) return null;
+          return {
+            questionId: row.id,
+            subjectId: row.subject_id || entry.subjectId,
+            subjectTitle: subjectTitleById.get(row.subject_id || entry.subjectId) ?? '',
+            question: row.question ?? '',
+            choices: Array.isArray(row.choices)
+              ? (row.choices as unknown[]).map((choice) => String(choice ?? ''))
+              : [],
+            answerIndex,
+            selectedIndex: entry.selectedIndex,
+            explanation: row.explanation ?? '',
+            imagePath: row.image_path ?? '',
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      // 문제 사진은 비공개 보관함에 있으므로 열람용 주소를 새로 만든다.
+      const signedImages: Record<string, string> = {};
+      const imagePaths = Array.from(
+        new Set(
+          wrongItems
+            .map((item) => item.imagePath)
+            .filter((path) => Boolean(path) && !/^https?:\/\//i.test(path)),
+        ),
+      );
+      if (imagePaths.length > 0) {
+        try {
+          const { data: signedData } = await db.storage
+            .from(IMAGE_BUCKET)
+            .createSignedUrls(imagePaths, 3600);
+          ((signedData ?? []) as Array<{ path?: string; signedUrl?: string }>).forEach((item) => {
+            if (item.path && item.signedUrl) signedImages[item.path] = item.signedUrl;
+          });
+        } catch {
+          // 이미지 주소를 만들지 못해도 글 목록은 그대로 보여 준다.
+        }
+      }
+
+      return json({
+        ok: true,
+        attempt: {
+          id: attempt.id,
+          score: intOr(attempt.score, 0),
+          total: intOr(attempt.total, 0),
+          basicScore: intOr(attempt.basic_score, 0),
+          basicTotal: intOr(attempt.basic_total, 0),
+          advancedScore: intOr(attempt.advanced_score, 0),
+          advancedTotal: intOr(attempt.advanced_total, 0),
+          passed: Boolean(attempt.passed),
+          createdAt: attempt.created_at,
+        },
+        wrongAnswers: wrongItems.map((item) => ({
+          questionId: item.questionId,
+          subjectId: item.subjectId,
+          subjectTitle: item.subjectTitle,
+          question: item.question,
+          choices: item.choices,
+          answerIndex: item.answerIndex,
+          selectedIndex: item.selectedIndex,
+          explanation: item.explanation,
+          imageUrl: item.imagePath
+            ? /^https?:\/\//i.test(item.imagePath)
+              ? item.imagePath
+              : (signedImages[item.imagePath] ?? '')
+            : '',
+          answeredAt: attempt.created_at,
         })),
       });
     }

@@ -33,6 +33,17 @@ type AdminResponse = {
   wrongAnswers?: MemberStats['wrongAnswers'];
   practical?: MemberStats['practical'];
   practicalSummary?: MemberStats['practicalSummary'];
+  attempt?: {
+    id: string;
+    score: number;
+    total: number;
+    basicScore: number;
+    basicTotal: number;
+    advancedScore: number;
+    advancedTotal: number;
+    passed: boolean;
+    createdAt: string;
+  };
   quizUpdated?: number;
   practicalUpdated?: number;
   exportedAt?: string;
@@ -275,6 +286,9 @@ export type MemberPracticalSummary = {
   bestScore: number;
   lastScore: number | null;
   lastAt: string;
+  firstScore: number | null;
+  firstAt: string;
+  growth: number;
 };
 
 export type MemberStats = {
@@ -324,7 +338,44 @@ export async function fetchMemberStats(code: string, id: string): Promise<Member
       bestScore: 0,
       lastScore: null,
       lastAt: '',
+      firstScore: null,
+      firstAt: '',
+      growth: 0,
     },
+  };
+}
+
+export type PracticalAttemptDetail = {
+  id: string;
+  score: number;
+  total: number;
+  basicScore: number;
+  basicTotal: number;
+  advancedScore: number;
+  advancedTotal: number;
+  passed: boolean;
+  createdAt: string;
+  wrongAnswers: MemberWrongAnswer[];
+};
+
+/** 실전 테스트 기록 한 건의 오답 문항과 해설을 가져온다. */
+export async function fetchPracticalAttemptDetail(
+  code: string,
+  id: string,
+  memberCode: string,
+): Promise<PracticalAttemptDetail> {
+  const result = await invoke({
+    action: 'practical-attempt',
+    code: code.trim(),
+    id,
+    memberCode: memberCode.trim(),
+  });
+  if (!result.attempt) {
+    throw new Error('실전 테스트 기록을 불러오지 못했어요.');
+  }
+  return {
+    ...result.attempt,
+    wrongAnswers: result.wrongAnswers ?? [],
   };
 }
 
