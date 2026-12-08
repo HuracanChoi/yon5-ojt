@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import SiteHeader from '@/components/feature/SiteHeader';
 import AdminGuard from '@/components/feature/AdminGuard';
+import BackupPanel from '@/pages/admin/components/BackupPanel';
 import { getSession } from '@/lib/quizStore';
 
 const menus = [
@@ -99,6 +100,8 @@ export default function AdminHomePage() {
               </Link>
             ))}
           </div>
+
+          <BackupPanel />
 
           <section className="mt-4 bg-accent-50 border border-accent-200 rounded-lg p-4 md:p-5">
             <p className="flex items-center gap-1.5 text-[16.5px] font-label font-bold text-accent-800">

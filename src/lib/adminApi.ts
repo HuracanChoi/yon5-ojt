@@ -1,52 +1,186 @@
-import { compressImage } from '@/lib/imageUpload';
-import {
-  getLocalCourses,
-  getLocalMembers,
-  getLocalPracticalRecords,
-  getLocalSubjects,
-  saveLocalCourses,
-  saveLocalMembers,
-  saveLocalSubjects,
-} from '@/lib/localStore';
-import { getAttempts, getSession } from '@/lib/quizStore';
-import { reconcileAttempts } from '@/lib/scoreSync';
+import { isBackendReady, supabase } from '@/lib/supabase';
+import { blobToBase64, compressImage } from '@/lib/imageUpload';
 
 const ADMIN_FLAG_KEY = 'ojt-admin-flag-v1';
 
-function checkAdmin(code: string) {
-  const trimmed = code.trim().toLowerCase();
-  const member = getLocalMembers().find((m) => m.code.trim().toLowerCase() === trimmed);
-  if (!member || !member.isAdmin) {
-    throw new Error('관리자 권한이 없습니다. 매니저 쿠코드로 로그인해 주세요.');
+type TraineeRow = {
+  id?: string;
+  nickname?: string;
+  code?: string;
+  is_admin?: boolean;
+  created_at?: string;
+  attempt_count?: number;
+  practical_count?: number;
+  practical_passed?: number;
+  practical_best?: number;
+};
+
+type AdminResponse = {
+  isAdmin?: boolean;
+  name?: string;
+  ok?: boolean;
+  id?: string;
+  path?: string;
+  error?: string;
+  allowed?: boolean;
+  nickname?: string;
+  trainees?: TraineeRow[];
+  member?: MemberStats['member'];
+  summary?: MemberStats['summary'];
+  subjects?: MemberStats['subjects'];
+  weakSubject?: MemberStats['weakSubject'];
+  recent?: MemberStats['recent'];
+  wrongAnswers?: MemberStats['wrongAnswers'];
+  practical?: MemberStats['practical'];
+  practicalSummary?: MemberStats['practicalSummary'];
+  quizUpdated?: number;
+  practicalUpdated?: number;
+  exportedAt?: string;
+  tables?: Record<string, unknown[]>;
+  imagePaths?: string[];
+};
+
+/** 일시적인(다시 시도하면 풀리는) 실패인지 구분하기 위한 오류 타입. */
+class ApiError extends Error {
+  status: number;
+
+  transient: boolean;
+
+  constructor(message: string, status: number, transient: boolean) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.transient = transient;
   }
-  return member;
 }
 
+// 서버가 잠깐 준비 중이거나(콜드 스타트), 게이트웨이가 잠시 막은 경우.
+// 이런 값은 잠시 뒤 다시 보내면 정상 처리되는 일이 많다.
+const TRANSIENT_STATUSES = new Set([0, 502, 503, 504, 520, 521, 522, 524, 546]);
+
+// 저장·삭제처럼 결과가 남는 요청은 재시도를 줄여서 중복 저장 위험을 낮춘다.
+const WRITE_ACTIONS = new Set([
+  'save-question',
+  'save-subject',
+  'save-course',
+  'save-trainee',
+  'delete-question',
+  'delete-subject',
+  'delete-course',
+  'delete-trainee',
+  'upload-image',
+]);
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function invokeOnce(body: Record<string, unknown>): Promise<AdminResponse> {
+  const { data, error } = await supabase.functions.invoke('admin-api', { body });
+  if (error) {
+    // 서버가 실패 응답(400/403/500 등)을 주면 라이브러리는
+    // "non-2xx status code" 라는 뭉뚱그린 문구만 돌려준다.
+    // 실제로 서버가 보낸 사유를 읽어서 그대로 알려 준다.
+    const context = (error as { context?: Response }).context;
+    let serverMessage = '';
+    let status = 0;
+    if (context) {
+      status = context.status;
+      try {
+        const raw = await context.clone().text();
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as { error?: unknown; message?: unknown };
+            if (typeof parsed.error === 'string') serverMessage = parsed.error;
+            else if (typeof parsed.message === 'string') serverMessage = parsed.message;
+          } catch {
+            serverMessage = raw.slice(0, 300);
+          }
+        }
+      } catch {
+        // 본문을 읽지 못하면 기본 문구로 안내한다.
+      }
+    }
+    const transient =
+      TRANSIENT_STATUSES.has(status) || status >= 500 || status === 0;
+    if (serverMessage) {
+      throw new ApiError(serverMessage, status, transient);
+    }
+    if (status === 401 || status === 403) {
+      throw new ApiError(
+        '권한이 없어 요청을 처리하지 못했어요. 관리자 쿠코드로 다시 로그인해 주세요.',
+        status,
+        false,
+      );
+    }
+    if (status === 404) {
+      throw new ApiError('요청한 기능을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.', status, false);
+    }
+    if (transient) {
+      throw new ApiError('서버가 잠시 응답하지 않았어요. 다시 시도해 주세요.', status, true);
+    }
+    throw new ApiError(error.message || '요청을 처리하지 못했어요.', status, false);
+  }
+  const parsed = (data ?? {}) as AdminResponse;
+  if (parsed.error) throw new ApiError(parsed.error, 400, false);
+  return parsed;
+}
+
+/**
+ * 서버 호출을 감싸서, 일시적인 실패는 조용히 몇 번 다시 시도한다.
+ * (응답이 오지 않았거나 게이트웨이가 잠시 막은 경우)
+ * 입력값 오류(400)·권한 오류(403)는 다시 시도해도 결과가 같으므로 즉시 알려 준다.
+ */
+async function invoke(body: Record<string, unknown>): Promise<AdminResponse> {
+  if (!isBackendReady) {
+    throw new Error('서버가 연결되어 있지 않아 관리자 기능을 쓸 수 없어요.');
+  }
+  const action = typeof body.action === 'string' ? body.action : '';
+  const maxAttempts = WRITE_ACTIONS.has(action) ? 2 : 3;
+  let lastError = new Error('요청을 처리하지 못했어요.');
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await invokeOnce(body);
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error('요청을 처리하지 못했어요.');
+      const transient = error instanceof ApiError ? error.transient : true;
+      if (!transient || attempt === maxAttempts) break;
+      await sleep(400 * attempt + Math.floor(Math.random() * 250));
+    }
+  }
+
+  throw lastError;
+}
+
+/** 입력한 쿠코드가 관리자 명단에 있는지 서버에 확인한다. */
 export async function verifyAdminCode(
   code: string,
 ): Promise<{ isAdmin: boolean; name: string; code: string }> {
-  const trimmed = code.trim().toLowerCase();
-  const member = getLocalMembers().find((m) => m.code.trim().toLowerCase() === trimmed);
+  const result = await invoke({ action: 'verify', code: code.trim() });
   return {
-    isAdmin: Boolean(member?.isAdmin),
-    name: member?.nickname ?? '',
-    code: member?.code ?? code.trim(),
+    isAdmin: Boolean(result.isAdmin),
+    name: result.name ?? '',
+    code: result.code ?? '',
   };
 }
 
+/**
+ * 등록된 회원(또는 관리자)만 로그인할 수 있도록 서버에서 확인한다.
+ * 응시자 명단은 관리자만 관리하고, 화면에는 노출하지 않는다.
+ * 쿠코드는 대소문자를 구분하지 않으며, 서버에 저장된 표기를 함께 돌려받는다.
+ */
 export async function loginWithCode(
   code: string,
 ): Promise<{ allowed: boolean; isAdmin: boolean; nickname: string; code: string }> {
-  const trimmed = code.trim().toLowerCase();
-  const member = getLocalMembers().find((m) => m.code.trim().toLowerCase() === trimmed);
-  if (!member) {
-    return { allowed: false, isAdmin: false, nickname: '', code: code.trim() };
-  }
+  const result = await invoke({ action: 'login', code: code.trim() });
   return {
-    allowed: true,
-    isAdmin: Boolean(member.isAdmin),
-    nickname: member.nickname,
-    code: member.code,
+    allowed: Boolean(result.allowed),
+    isAdmin: Boolean(result.isAdmin),
+    nickname: result.nickname ?? '',
+    code: result.code ?? '',
   };
 }
 
@@ -62,36 +196,20 @@ export type Trainee = {
   practicalBest: number;
 };
 
+/** 관리자가 등록한 계정 목록을 가져온다. */
 export async function fetchTrainees(code: string): Promise<Trainee[]> {
-  checkAdmin(code);
-  const members = getLocalMembers();
-  const currentSession = getSession();
-  const localAttempts = getAttempts();
-  const localPractical = getLocalPracticalRecords();
-
-  return members.map((m) => {
-    const isCurrent = currentSession?.code.trim().toLowerCase() === m.code.trim().toLowerCase();
-    const attemptCount = isCurrent ? localAttempts.length : 0;
-    const practicalCount = isCurrent ? localPractical.length : 0;
-    const practicalPassed = isCurrent ? localPractical.filter((r) => r.passed).length : 0;
-    const practicalBest = isCurrent
-      ? localPractical.reduce(
-          (max, r) => Math.max(max, r.total > 0 ? Math.round((r.score / r.total) * 100) : 0),
-          0,
-        )
-      : 0;
-    return {
-      id: m.id,
-      nickname: m.nickname,
-      code: m.code,
-      isAdmin: m.isAdmin,
-      createdAt: m.createdAt,
-      attemptCount,
-      practicalCount,
-      practicalPassed,
-      practicalBest,
-    };
-  });
+  const result = await invoke({ action: 'list-trainees', code: code.trim() });
+  return (result.trainees ?? []).map((row) => ({
+    id: row.id ?? '',
+    nickname: row.nickname ?? '',
+    code: row.code ?? '',
+    isAdmin: Boolean(row.is_admin),
+    createdAt: row.created_at ?? '',
+    attemptCount: Number(row.attempt_count ?? 0),
+    practicalCount: Number(row.practical_count ?? 0),
+    practicalPassed: Number(row.practical_passed ?? 0),
+    practicalBest: Number(row.practical_best ?? 0),
+  }));
 }
 
 export type TraineeInput = {
@@ -101,45 +219,14 @@ export type TraineeInput = {
   isAdmin: boolean;
 };
 
+/** 계정을 새로 추가하거나 정보를 수정한다. */
 export async function saveTrainee(code: string, trainee: TraineeInput): Promise<string> {
-  checkAdmin(code);
-  const members = getLocalMembers();
-  const dup = members.find(
-    (m) => m.code.trim().toLowerCase() === trainee.code.trim().toLowerCase() && m.id !== trainee.id,
-  );
-  if (dup) {
-    throw new Error('이미 등록된 쿠코드입니다.');
-  }
-  if (trainee.id) {
-    const next = members.map((m) =>
-      m.id === trainee.id
-        ? { ...m, nickname: trainee.nickname.trim(), code: trainee.code.trim(), isAdmin: trainee.isAdmin }
-        : m,
-    );
-    saveLocalMembers(next);
-    return trainee.id;
-  }
-  const newId = `member-${Date.now()}`;
-  saveLocalMembers([
-    ...members,
-    {
-      id: newId,
-      nickname: trainee.nickname.trim(),
-      code: trainee.code.trim(),
-      isAdmin: trainee.isAdmin,
-      createdAt: new Date().toISOString(),
-    },
-  ]);
-  return newId;
+  const result = await invoke({ action: 'save-trainee', code: code.trim(), trainee });
+  return result.id ?? '';
 }
 
 export async function deleteTrainee(code: string, id: string): Promise<void> {
-  checkAdmin(code);
-  const target = getLocalMembers().find((m) => m.id === id);
-  if (target?.isOwner) {
-    throw new Error('최고 관리자 계정은 삭제할 수 없어요.');
-  }
-  saveLocalMembers(getLocalMembers().filter((m) => m.id !== id));
+  await invoke({ action: 'delete-trainee', code: code.trim(), id });
 }
 
 export type MemberSubjectStat = {
@@ -217,116 +304,26 @@ export type MemberStats = {
   practicalSummary: MemberPracticalSummary;
 };
 
+/** 한 계정의 전체 문제 대비 진행도와 세부 업무별 정답률을 가져온다. */
 export async function fetchMemberStats(code: string, id: string): Promise<MemberStats> {
-  checkAdmin(code);
-  const member = getLocalMembers().find((m) => m.id === id);
-  if (!member) throw new Error('계정을 찾을 수 없어요.');
-
-  const subjects = getLocalSubjects();
-  const currentSession = getSession();
-  const isCurrent = currentSession?.code.trim().toLowerCase() === member.code.trim().toLowerCase();
-  const attempts = isCurrent ? reconcileAttempts(getAttempts(), subjects) : [];
-  const practical = isCurrent ? getLocalPracticalRecords() : [];
-
-  const totalQuestions = subjects.reduce((sum, s) => sum + s.questions.length, 0);
-  let answeredQuestions = 0;
-  let correctQuestions = 0;
-  const wrongAnswers: MemberWrongAnswer[] = [];
-
-  const subjectStats: MemberSubjectStat[] = subjects.map((s) => {
-    const attempt = attempts.find((a) => a.subjectId === s.id);
-    const ans = attempt?.answers ?? [];
-    const correct = ans.filter((a) => a.isCorrect).length;
-    answeredQuestions += ans.length;
-    correctQuestions += correct;
-
-    ans.forEach((a) => {
-      if (!a.isCorrect) {
-        const q = s.questions.find((item) => item.id === a.questionId);
-        if (q) {
-          wrongAnswers.push({
-            questionId: q.id,
-            subjectId: s.id,
-            subjectTitle: s.title,
-            question: q.question,
-            choices: q.options,
-            answerIndex: q.answerIndex,
-            selectedIndex: a.selectedIndex,
-            explanation: q.explanation,
-            imageUrl: q.image ?? '',
-            answeredAt: attempt?.completedAt ?? '',
-          });
-        }
-      }
-    });
-
-    return {
-      id: s.id,
-      title: s.title,
-      shortTitle: s.shortTitle,
-      category: s.category,
-      questionCount: s.questions.length,
-      answeredCount: ans.length,
-      correctCount: correct,
-      accuracy: ans.length > 0 ? Math.round((correct / ans.length) * 100) : 0,
-      attemptCount: attempt ? 1 : 0,
-      lastScore: attempt ? attempt.score : null,
-      lastTotal: attempt ? attempt.total : null,
-      lastAt: attempt?.completedAt ?? '',
-    };
-  });
-
-  const attemptedSubjects = subjectStats.filter((s) => s.attemptCount > 0);
-  const weakSubject =
-    attemptedSubjects.sort((a, b) => a.accuracy - b.accuracy)[0] ?? null;
-
-  const averageScore =
-    attempts.length === 0
-      ? 0
-      : Math.round(
-          attempts.reduce((sum, a) => sum + (a.total > 0 ? (a.score / a.total) * 100 : 0), 0) /
-            attempts.length,
-        );
-
+  const result = await invoke({ action: 'member-stats', code: code.trim(), id });
+  if (!result.member || !result.summary) {
+    throw new Error('점수 현황을 불러오지 못했어요.');
+  }
   return {
-    member: {
-      id: member.id,
-      nickname: member.nickname,
-      code: member.code,
-      isAdmin: member.isAdmin,
-      createdAt: member.createdAt,
-    },
-    summary: {
-      totalQuestions,
-      answeredQuestions,
-      correctQuestions,
-      accuracy: answeredQuestions > 0 ? Math.round((correctQuestions / answeredQuestions) * 100) : 0,
-      progress: totalQuestions > 0 ? Math.round((answeredQuestions / totalQuestions) * 100) : 0,
-      attemptCount: attempts.length,
-      averageScore,
-      lastAt: attempts[attempts.length - 1]?.completedAt ?? '',
-    },
-    subjects: subjectStats,
-    weakSubject,
-    recent: attempts.map((a, idx) => ({
-      id: `attempt-${idx}`,
-      subjectId: a.subjectId,
-      subjectTitle: subjects.find((s) => s.id === a.subjectId)?.title ?? '',
-      score: a.score,
-      total: a.total,
-      createdAt: a.completedAt,
-    })),
-    wrongAnswers,
-    practical,
-    practicalSummary: {
-      attemptCount: practical.length,
-      passedCount: practical.filter((p) => p.passed).length,
-      bestScore: practical.reduce(
-        (max, p) => Math.max(max, p.total > 0 ? Math.round((p.score / p.total) * 100) : 0),
-        0,
-      ),
-      lastScore: practical[0]?.score ?? null,
-      lastAt: practical[0]?.createdAt ?? '',
+    member: result.member,
+    summary: result.summary,
+    subjects: result.subjects ?? [],
+    weakSubject: result.weakSubject ?? null,
+    recent: result.recent ?? [],
+    wrongAnswers: result.wrongAnswers ?? [],
+    practical: result.practical ?? [],
+    practicalSummary: result.practicalSummary ?? {
+      attemptCount: 0,
+      passedCount: 0,
+      bestScore: 0,
+      lastScore: null,
+      lastAt: '',
     },
   };
 }
@@ -358,122 +355,51 @@ export type AdminSubjectInput = {
 };
 
 export async function saveQuestion(code: string, question: AdminQuestionInput): Promise<string> {
-  checkAdmin(code);
-  const subjects = getLocalSubjects();
-  const qId = question.id || `q-${Date.now()}`;
-  const imageUrl = question.imagePath
-    ? question.imagePath.startsWith('data:') || question.imagePath.startsWith('/')
-      ? question.imagePath
-      : `/questions/${question.imagePath.split('/').pop()}`
-    : undefined;
-
-  const nextSubjects = subjects.map((sub) => {
-    const filtered = sub.questions.filter((q) => q.id !== qId);
-    if (sub.id !== question.subjectId) {
-      return { ...sub, questions: filtered };
-    }
-    const existingIdx = sub.questions.findIndex((q) => q.id === qId);
-    const updatedItem = {
-      id: qId,
-      question: question.question,
-      options: question.choices,
-      answerIndex: question.answerIndex,
-      explanation: question.explanation,
-      image: imageUrl,
-      imageAlt: imageUrl ? '문제 참고 이미지' : undefined,
-      imagePath: question.imagePath || undefined,
-    };
-    const nextQuestions = [...sub.questions];
-    if (existingIdx >= 0) nextQuestions[existingIdx] = updatedItem;
-    else nextQuestions.push(updatedItem);
-    return { ...sub, questions: nextQuestions };
-  });
-
-  saveLocalSubjects(nextSubjects);
-  return qId;
+  const result = await invoke({ action: 'save-question', code: code.trim(), question });
+  return result.id ?? '';
 }
 
 export type ScoreRecalcResult = { quizUpdated: number; practicalUpdated: number };
 
+/** 정답을 고친 뒤, 이미 제출된 응시 기록을 현재 정답 기준으로 다시 채점한다. */
 export async function recalcAllScores(code: string): Promise<ScoreRecalcResult> {
-  checkAdmin(code);
-  return { quizUpdated: 0, practicalUpdated: 0 };
+  const result = await invoke({ action: 'recalc-scores', code: code.trim() });
+  return {
+    quizUpdated: Number(result.quizUpdated ?? 0),
+    practicalUpdated: Number(result.practicalUpdated ?? 0),
+  };
 }
 
 export async function deleteQuestion(code: string, id: string): Promise<void> {
-  checkAdmin(code);
-  const next = getLocalSubjects().map((sub) => ({
-    ...sub,
-    questions: sub.questions.filter((q) => q.id !== id),
-  }));
-  saveLocalSubjects(next);
+  await invoke({ action: 'delete-question', code: code.trim(), id });
 }
 
+/** 고른 사진을 줄여서 서버 보관함에 올리고, 문제에 저장할 경로를 돌려준다. */
 export async function uploadQuestionImage(
   code: string,
   file: File,
 ): Promise<{ path: string; previewUrl: string }> {
-  checkAdmin(code);
   const blob = await compressImage(file);
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('이미지를 읽지 못했어요.'));
-    reader.readAsDataURL(blob);
+  const data = await blobToBase64(blob);
+  const result = await invoke({
+    action: 'upload-image',
+    code: code.trim(),
+    contentType: blob.type || 'image/jpeg',
+    data,
   });
-  return { path: dataUrl, previewUrl: dataUrl };
+  if (!result.path) {
+    throw new Error('이미지를 올리지 못했어요.');
+  }
+  return { path: result.path, previewUrl: URL.createObjectURL(blob) };
 }
 
 export async function saveSubject(code: string, subject: AdminSubjectInput): Promise<string> {
-  checkAdmin(code);
-  const subjects = getLocalSubjects();
-  const level = subject.level === 'advanced' ? 'advanced' : 'basic';
-  if (subject.id) {
-    const next = subjects.map((s) =>
-      s.id === subject.id
-        ? {
-            ...s,
-            title: subject.title,
-            shortTitle: subject.shortTitle || subject.title,
-            category: subject.category || s.category,
-            level,
-            badge: subject.badge || (level === 'advanced' ? '심화' : '기본'),
-            description: subject.description ?? s.description,
-            estimatedMinutes: subject.estimatedMinutes ?? s.estimatedMinutes,
-          }
-        : s,
-    );
-    saveLocalSubjects(next);
-    return subject.id;
-  }
-  const newId = `subject-${Date.now()}`;
-  saveLocalSubjects([
-    ...subjects,
-    {
-      id: newId,
-      title: subject.title,
-      shortTitle: subject.shortTitle || subject.title,
-      category: subject.category || '공통',
-      level,
-      icon: subject.icon || 'ri-book-open-line',
-      description: subject.description || '',
-      badge: subject.badge || (level === 'advanced' ? '심화' : '기본'),
-      image: '',
-      imageAlt: `${subject.title} 안내 이미지`,
-      estimatedMinutes: subject.estimatedMinutes || 3,
-      questions: [],
-    },
-  ]);
-  return newId;
+  const result = await invoke({ action: 'save-subject', code: code.trim(), subject });
+  return result.id ?? '';
 }
 
 export async function deleteSubject(code: string, id: string): Promise<void> {
-  checkAdmin(code);
-  const target = getLocalSubjects().find((s) => s.id === id);
-  if (target && target.questions.length > 0) {
-    throw new Error('문제가 남아 있는 세부 업무는 삭제할 수 없어요.');
-  }
-  saveLocalSubjects(getLocalSubjects().filter((s) => s.id !== id));
+  await invoke({ action: 'delete-subject', code: code.trim(), id });
 }
 
 export type AdminCourseInput = {
@@ -485,56 +411,38 @@ export type AdminCourseInput = {
   sortOrder?: number;
 };
 
+/** 과정 이름·설명·아이콘을 저장한다. 이름을 바꾸면 속한 세부 업무도 함께 옮겨진다. */
 export async function saveCourse(code: string, course: AdminCourseInput): Promise<string> {
-  checkAdmin(code);
-  const courses = getLocalCourses();
-  if (course.id) {
-    const prev = courses.find((c) => c.id === course.id);
-    const next = courses.map((c) =>
-      c.id === course.id
-        ? {
-            ...c,
-            name: course.name,
-            icon: course.icon || c.icon,
-            description: course.description ?? c.description,
-            hasAdvanced: course.hasAdvanced ?? c.hasAdvanced,
-          }
-        : c,
-    );
-    saveLocalCourses(next);
-    if (prev && prev.name !== course.name) {
-      const updatedSubjects = getLocalSubjects().map((s) =>
-        s.category === prev.name ? { ...s, category: course.name } : s,
-      );
-      saveLocalSubjects(updatedSubjects);
-    }
-    return course.id;
-  }
-  const newId = `course-${Date.now()}`;
-  saveLocalCourses([
-    ...courses,
-    {
-      id: newId,
-      name: course.name,
-      icon: course.icon || 'ri-folder-3-line',
-      description: course.description || '',
-      hasAdvanced: course.hasAdvanced ?? true,
-      sortOrder: course.sortOrder ?? courses.length + 1,
-    },
-  ]);
-  return newId;
+  const result = await invoke({ action: 'save-course', code: code.trim(), course });
+  return result.id ?? '';
 }
 
 export async function deleteCourse(code: string, id: string): Promise<void> {
-  checkAdmin(code);
-  saveLocalCourses(getLocalCourses().filter((c) => c.id !== id));
+  await invoke({ action: 'delete-course', code: code.trim(), id });
 }
 
+export type BackupPayload = {
+  exportedAt: string;
+  tables: Record<string, unknown[]>;
+  imagePaths: string[];
+};
+
+/** 회원·문제·점수 기록 전체를 서버에서 받아 온다. (이전·보관용) */
+export async function fetchBackup(code: string): Promise<BackupPayload> {
+  const result = await invoke({ action: 'export-backup', code: code.trim() });
+  return {
+    exportedAt: result.exportedAt ?? new Date().toISOString(),
+    tables: result.tables ?? {},
+    imagePaths: result.imagePaths ?? [],
+  };
+}
+
+/** 관리자로 확인된 쿠코드를 이 브라우저에 표시용으로 기억해 둔다. */
 export function setAdminFlag(code: string): void {
   try {
     localStorage.setItem(ADMIN_FLAG_KEY, code.trim());
   } catch {
-    // noop
+    // 저장할 수 없는 환경에서는 메뉴가 보이지 않을 뿐, 기능 자체는 동작한다.
   }
 }
 

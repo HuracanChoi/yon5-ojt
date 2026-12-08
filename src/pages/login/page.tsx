@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getSession, isValidCode, saveSession } from '@/lib/quizStore';
+import { isBackendReady } from '@/lib/supabase';
 import { clearAdminFlag, loginWithCode, setAdminFlag } from '@/lib/adminApi';
 
 export default function LoginPage() {
@@ -40,28 +41,33 @@ export default function LoginPage() {
     setSubmitting(true);
     clearAdminFlag();
 
-    // 백업 및 로컬에 등록된 관리자/회원 쿠코드로 로그인 확인
-    try {
-      const result = await loginWithCode(trimmedCode);
-      if (!result.allowed) {
-        setError('등록되지 않은 쿠코드예요. 매니저에게 회원 등록을 요청해 주세요.');
+    // 관리자이거나, 관리자가 등록한 회원만 로그인할 수 있다.
+    if (isBackendReady) {
+      try {
+        const result = await loginWithCode(trimmedCode);
+        if (!result.allowed) {
+          setError('등록되지 않은 쿠코드예요. 매니저에게 회원 등록을 요청해 주세요.');
+          setSubmitting(false);
+          return;
+        }
+        // 대소문자가 달라도 통과하며, 이후 기록은 저장된 표기로 통일된다.
+        const canonicalCode = (result.code || trimmedCode).trim();
+        if (result.isAdmin) setAdminFlag(canonicalCode);
+        saveSession(
+          result.isAdmin ? trimmedNickname : result.nickname || trimmedNickname,
+          canonicalCode,
+        );
+      } catch (loginError) {
+        setError(
+          loginError instanceof Error
+            ? loginError.message
+            : '로그인 확인에 실패했어요. 잠시 후 다시 시도해 주세요.',
+        );
         setSubmitting(false);
         return;
       }
-      const canonicalCode = (result.code || trimmedCode).trim();
-      if (result.isAdmin) setAdminFlag(canonicalCode);
-      saveSession(
-        result.isAdmin ? trimmedNickname : result.nickname || trimmedNickname,
-        canonicalCode,
-      );
-    } catch (loginError) {
-      setError(
-        loginError instanceof Error
-          ? loginError.message
-          : '로그인 확인에 실패했어요. 잠시 후 다시 시도해 주세요.',
-      );
-      setSubmitting(false);
-      return;
+    } else {
+      saveSession(trimmedNickname, trimmedCode);
     }
 
     setSubmitting(false);
