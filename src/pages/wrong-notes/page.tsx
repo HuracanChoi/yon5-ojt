@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import SiteHeader from '@/components/feature/SiteHeader';
 import { buttonStyles } from '@/components/base/Button';
 import type { QuizQuestion } from '@/mocks/subjects';
@@ -22,6 +22,7 @@ type WrongNote = {
 };
 
 export default function WrongNotesPage() {
+  const [searchParams] = useSearchParams();
   const {
     subjects,
     loading: catalogLoading,
@@ -83,7 +84,9 @@ export default function WrongNotesPage() {
     [practicalNotes],
   );
 
-  const [source, setSource] = useState<NoteSource>('subject');
+  const [source, setSource] = useState<NoteSource>(
+    searchParams.get('source') === 'practical' ? 'practical' : 'subject',
+  );
   const [activeSubject, setActiveSubject] = useState('all');
 
   const activeNotes = source === 'subject' ? subjectNotes : practicalNoteList;
@@ -223,7 +226,7 @@ export default function WrongNotesPage() {
 
         {activeNotes.length > 0 ? (
           <>
-            <div className="mt-5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <div className="mt-5 flex flex-wrap items-center gap-1.5 md:gap-2">
               <button
                 type="button"
                 onClick={() => setActiveSubject('all')}

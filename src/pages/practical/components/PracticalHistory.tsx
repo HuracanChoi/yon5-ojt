@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { PRACTICAL_PASS_SCORE } from '@/lib/practical';
 import type { PracticalRecord } from '@/lib/practicalApi';
 import { formatCompletedAt } from '@/lib/quizStore';
@@ -118,6 +119,20 @@ export default function PracticalHistory({
           })}
         </ul>
       )}
+
+      {!loading && !error && records.length > 0 ? (
+        <div className="mt-3 pt-3 border-t border-background-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p className="text-[12px] md:text-[16px] text-foreground-600 break-keep">
+            실전 테스트에서 틀린 문제를 해설과 함께 다시 볼 수 있어요.
+          </p>
+          <Link
+            to="/wrong-notes?source=practical"
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 h-8 md:h-9 px-3 md:px-3.5 rounded-md bg-primary-500 text-background-50 text-[12.5px] md:text-[16.5px] font-label font-bold hover:bg-primary-600 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <i className="ri-file-edit-line text-[15px] md:text-[19px]"></i> 오답노트 바로 가기
+          </Link>
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -5,8 +5,12 @@ import AdminGuard from '@/components/feature/AdminGuard';
 import Button, { buttonStyles } from '@/components/base/Button';
 import { getSession } from '@/lib/quizStore';
 import { fetchMemberStats, type MemberStats } from '@/lib/adminApi';
+import { useCourses } from '@/lib/courses';
 import WrongAnswerList from '@/pages/admin/member-detail/components/WrongAnswerList';
 import PracticalHistory from '@/pages/admin/member-detail/components/PracticalHistory';
+import CourseAccuracyPanel, {
+  buildCourseRows,
+} from '@/pages/admin/member-detail/components/CourseAccuracyPanel';
 
 function formatDateTime(value: string): string {
   if (!value) return '-';
@@ -71,40 +75,21 @@ export default function AdminMemberDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // 과정 관리에 등록된 순서를 그대로 화면 순서로 사용한다.
+  const { courses } = useCourses();
+  const courseOrder = useMemo(() => courses.map((course) => course.name), [courses]);
+
   // 세부 업무 점수는 문항이 적어 편차가 크므로 과정 단위로 합산해 부족한 과정을 찾는다.
-  const courseRows = useMemo(() => {
-    const rows = new Map<
-      string,
-      { name: string; subjectCount: number; answeredCount: number; correctCount: number }
-    >();
+  const courseRows = useMemo(
+    () => buildCourseRows(stats?.subjects ?? [], courseOrder),
+    [stats, courseOrder],
+  );
 
-    (stats?.subjects ?? []).forEach((subject) => {
-      const name = (subject.category ?? '').trim() || '공통';
-      const row =
-        rows.get(name) ?? { name, subjectCount: 0, answeredCount: 0, correctCount: 0 };
-      row.subjectCount += 1;
-      row.answeredCount += subject.answeredCount;
-      row.correctCount += subject.correctCount;
-      rows.set(name, row);
-    });
-
-    return Array.from(rows.values())
-      .map((row) => ({
-        ...row,
-        accuracy:
-          row.answeredCount === 0
-            ? 0
-            : Math.round((row.correctCount / row.answeredCount) * 100),
-      }))
-      .sort((a, b) => {
-        const aDone = a.answeredCount > 0 ? 0 : 1;
-        const bDone = b.answeredCount > 0 ? 0 : 1;
-        if (aDone !== bDone) return aDone - bDone;
-        return a.accuracy - b.accuracy;
-      });
-  }, [stats]);
-
-  const weakCourse = courseRows.find((row) => row.answeredCount > 0) ?? null;
+  // 화면 순서와 별개로, 실제 응시한 과정 중 정답률이 가장 낮은 과정을 고른다.
+  const weakCourse =
+    [...courseRows]
+      .filter((row) => row.answeredCount > 0)
+      .sort((a, b) => a.accuracy - b.accuracy)[0] ?? null;
 
   // 정답률이 높은 과정을 '부족하다'고 표시하지 않도록 구간별 어투를 나눈다.
   const weakCourseStyle = (() => {
@@ -344,64 +329,15 @@ export default function AdminMemberDetailPage() {
               ) : null}
 
               {courseRows.length > 0 ? (
-                <section className="mt-3 bg-background-50 border border-background-200 rounded-lg p-4 md:p-5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <h2 className="font-heading text-[21.5px] font-black text-foreground-950">
-                      과정별 정답률
-                    </h2>
-                    <span className="text-[15.5px] text-foreground-500 whitespace-nowrap">
-                      낮은 순
-                    </span>
-                  </div>
-                  <ul className="mt-3 space-y-2.5">
-                    {courseRows.map((row) => {
-                      const ratio = row.accuracy;
-                      const barClass =
-                        row.answeredCount === 0
-                          ? 'bg-background-300'
-                          : ratio < 60
-                            ? 'bg-primary-500'
-                            : ratio < 80
-                              ? 'bg-accent-500'
-                              : 'bg-secondary-500';
-                      return (
-                        <li key={row.name} className="flex items-center gap-2.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-[18px] font-bold text-foreground-900 whitespace-nowrap">
-                                {row.name}
-                              </p>
-                              <p
-                                className={[
-                                  'text-[17px] font-label font-bold whitespace-nowrap',
-                                  row.answeredCount === 0
-                                    ? 'text-foreground-400'
-                                    : ratio < 60
-                                      ? 'text-primary-600'
-                                      : ratio < 80
-                                        ? 'text-accent-700'
-                                        : 'text-secondary-300',
-                                ].join(' ')}
-                              >
-                                {row.answeredCount === 0 ? '미응시' : `${ratio}%`}
-                              </p>
-                            </div>
-                            <div className="mt-1 h-1.5 rounded-full bg-background-200 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all ${barClass}`}
-                                style={{ width: `${row.answeredCount === 0 ? 0 : ratio}%` }}
-                              ></div>
-                            </div>
-                          </div>
-                          <span className="shrink-0 text-[15.5px] text-foreground-500 whitespace-nowrap">
-                            {row.subjectCount}개 세부 업무
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
+                <CourseAccuracyPanel rows={courseRows} />
               ) : null}
+
+              <PracticalHistory
+                code={code}
+                memberCode={stats.member.code}
+                records={stats.practical}
+                summary={stats.practicalSummary}
+              />
 
               {weak ? (
                 <section className="mt-3 bg-accent-50 border border-accent-200 rounded-lg p-4 md:p-5">
@@ -444,82 +380,6 @@ export default function AdminMemberDetailPage() {
                   </p>
                 </section>
               )}
-
-              <section className="mt-3">
-                <h2 className="font-heading text-[21.5px] font-black text-foreground-950">
-                  세부 업무별 현황
-                </h2>
-                <ul className="mt-2 space-y-2.5">
-                  {stats.subjects.map((subject) => {
-                    const ratio = subject.answeredCount
-                      ? Math.round((subject.correctCount / subject.answeredCount) * 100)
-                      : 0;
-                    return (
-                      <li
-                        key={subject.id}
-                        className="bg-background-50 border border-background-200 rounded-lg p-4"
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <p className="text-[19.5px] font-bold text-foreground-950 truncate">
-                                {subject.title}
-                              </p>
-                              {subject.category ? (
-                                <span className="px-1.5 py-0.5 rounded bg-secondary-100 text-secondary-900 text-[15px] font-label font-bold whitespace-nowrap">
-                                  {subject.category}
-                                </span>
-                              ) : null}
-                            </div>
-                            <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[16.5px] text-foreground-500">
-                              <span>문제 {subject.questionCount}문항</span>
-                              <span>
-                                푼 문제 {subject.answeredCount} / 맞힌 문제 {subject.correctCount}
-                              </span>
-                              <span>응시 {subject.attemptCount}회</span>
-                            </p>
-                          </div>
-                          <span className="shrink-0 text-right">
-                            <span className="block font-heading text-[24px] font-black text-foreground-950 leading-none">
-                              {ratio}
-                              <span className="text-[16px] font-bold text-foreground-500">%</span>
-                            </span>
-                            <span className="mt-1 block text-[15.5px] text-foreground-500">
-                              {subject.lastScore !== null && subject.lastTotal !== null
-                                ? `최근 ${subject.lastScore}/${subject.lastTotal}`
-                                : '응시 전'}
-                            </span>
-                          </span>
-                        </div>
-                        <div className="mt-2.5 w-full h-2 rounded-full bg-background-200 overflow-hidden">
-                          <div
-                            className={
-                              ratio >= 80
-                                ? 'h-full rounded-full bg-primary-500'
-                                : ratio >= 50
-                                  ? 'h-full rounded-full bg-secondary-500'
-                                  : 'h-full rounded-full bg-accent-500'
-                            }
-                            style={{ width: `${Math.min(100, ratio)}%` }}
-                          ></div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {stats.subjects.length === 0 ? (
-                  <div className="mt-2 bg-background-50 border border-background-200 rounded-lg py-10 text-center text-foreground-500">
-                    <p className="text-[19px]">등록된 세부 업무가 없어요.</p>
-                  </div>
-                ) : null}
-              </section>
-
-              <PracticalHistory
-                code={code}
-                memberCode={stats.member.code}
-                records={stats.practical}
-                summary={stats.practicalSummary}
-              />
 
               <section className="mt-3">
                 <h2 className="font-heading text-[21.5px] font-black text-foreground-950">
